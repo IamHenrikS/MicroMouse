@@ -1,0 +1,9 @@
+# Runtime dependencies for the MicroMouse simulator.
+# Install with:  pip install -r requirements.txt
+
+fastapi>=0.110
+# [standard] pulls in the `websockets` library. Without it the live
+# simulation page cannot open its WebSocket (/ws/sim/...) and returns 404.
+uvicorn[standard]>=0.29
+# Downloads maze files listed in data/manifest.json on startup.
+aiohttp>=3.9
