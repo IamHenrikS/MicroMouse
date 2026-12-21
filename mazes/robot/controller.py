@@ -157,11 +157,18 @@ class CompetitionController:
     EXPLORE_SPEED = 0.7          # slightly slower during exploration
     TURN_GAIN = 4.0              # P-gain for heading error → omega
     MAX_OMEGA = 3.5              # rad/sec cap
-    ARRIVAL_RADIUS = 0.15        # cells — "reached" the target
-    HEADING_TOL = 0.15           # rad — good enough to start driving
+    ARRIVAL_RADIUS = 0.06        # cells — "reached" the target
+    HEADING_TOL = 0.05           # rad — turn in place until this close
+    LATERAL_GAIN = 2.0           # rad per cell of sideways offset
+    MAX_LATERAL_STEER = 0.08     # rad — keeps heading near cardinal
 
-    # Wall-sense threshold (cells). Below this → wall present in that direction.
-    WALL_THRESHOLD = 0.6
+    # Wall sensing. A reading is used only when the mouse is within
+    # SENSE_RADIUS of the cell centre and within SENSE_HEADING_TOL of a
+    # cardinal heading. A wall is present if the ray stops within
+    # WALL_MARGIN of the edge of the current cell.
+    SENSE_RADIUS = 0.2           # cells
+    SENSE_HEADING_TOL = 0.1      # rad
+    WALL_MARGIN = 0.1            # cells
 
     # Competition config
     MAX_EXPLORE_RUNS = 5
@@ -186,6 +193,7 @@ class CompetitionController:
         self._replan_needed = True
         self._visited_cells: Set[Tuple[int, int]] = set()
         self._last_collision_count = 0
+        self._leg: Optional[Tuple[Tuple[int, int], float, float]] = None
 
     # ---- Main tick ----
 
@@ -205,8 +213,16 @@ class CompetitionController:
         self._visited_cells.add(cur_cell)
         self._update_map_from_sensors(cur_cell, reading)
 
-        # 2. Check arrival at target
+        # 2. A newly sensed wall blocks the way to the next cell: replan now
+        #    from where we are. (Previously the replan flag was only read after
+        #    arriving at the target, which a blocked target never allows, so
+        #    the mouse stopped forever.)
         target = self._current_target()
+        if self._replan_needed and target is not None and not self._at_cell(target):
+            self._replan(cur_cell)
+            target = self._current_target()
+
+        # 3. Check arrival at target
         if target is None or self._at_cell(target):
             if self._check_run_transitions(cur_cell):
                 return
@@ -216,30 +232,43 @@ class CompetitionController:
                 self.mouse.set_velocity(0.0, 0.0)
                 return
 
-        # 3. Drive toward target with smooth kinematic control
+        # 4. Drive toward target with smooth kinematic control
         self._drive_to(target)
 
     # ---- Mapping ----
 
     def _update_map_from_sensors(self, cell: Tuple[int, int], r: SensorReading) -> None:
-        """Only update map when the mouse is near the cell center (reliable readings)."""
-        cx, cy = cell[0] + 0.5, cell[1] + 0.5
-        if hypot(cx - self.mouse.state.x, cy - self.mouse.state.y) > 0.25:
-            return  # too far off-center, reading is unreliable
+        """
+        Update the known map from the three distance sensors.
 
-        theta = self.mouse.state.theta
-        # Distance from cell center to the wall on that side = 0.5 cells
-        # So: wall present if sensor reads < ~0.55 (small buffer for noise)
-        threshold = 0.55
+        Readings are only trusted when the mouse is near the cell centre AND
+        its heading is close to a cardinal direction. While turning in place
+        the rays point diagonally and hit walls of neighbouring cells, which
+        used to make walls flicker on and off in the map and send the planner
+        back and forth between two cells.
+
+        Instead of a fixed threshold, each ray is compared with the distance
+        from the mouse to the edge of its own cell in that direction, so being
+        a little off-centre doesn't turn a real wall into "open".
+        """
+        x, y, theta = self.mouse.state.x, self.mouse.state.y, self.mouse.state.theta
+        cx, cy = cell[0] + 0.5, cell[1] + 0.5
+        if hypot(cx - x, cy - y) > self.SENSE_RADIUS:
+            return  # too far off-centre, reading is unreliable
+
+        heading = reading_dir(theta)
+        heading_err = abs(_wrap(theta - _DIR_ANGLE[heading]))
+        if heading_err > self.SENSE_HEADING_TOL:
+            return  # mid-turn: rays are diagonal
+
         checks = [
-            (reading_dir(theta),         r.dist_front),
+            (heading,                     r.dist_front),
             (reading_dir(theta - pi / 2), r.dist_left),
             (reading_dir(theta + pi / 2), r.dist_right),
         ]
         for direction, distance in checks:
-            if direction is None:
-                continue
-            has_wall = distance < threshold
+            edge = _edge_distance(cell, x, y, direction) / cos(heading_err)
+            has_wall = distance < edge + self.WALL_MARGIN
             self.kmap.set_wall(cell[0], cell[1], direction, has_wall)
 
     # ---- Run lifecycle ----
@@ -303,8 +332,9 @@ class CompetitionController:
         # Advance pointer if we just reached plan[plan_idx]
         if self.plan and self.plan_idx < len(self.plan) and self.plan[self.plan_idx] == cur_cell:
             self.plan_idx += 1
-        # Need new plan?
-        if self._replan_needed or self.plan_idx >= len(self.plan):
+        # While exploring, the map changes as we go, so re-run flood fill at
+        # every cell (cheap on a 16x16 grid). Otherwise only when needed.
+        if self._replan_needed or self.phase == "explore" or self.plan_idx >= len(self.plan):
             self._replan(cur_cell)
 
     def _replan(self, cur_cell: Tuple[int, int]) -> None:
@@ -315,7 +345,13 @@ class CompetitionController:
             # Flood fill: pick neighbor with lowest distance-to-goal
             dist = flood_fill(self.kmap, target_cells)
             self.plan = self._gradient_descent_path(cur_cell, dist)
-        self.plan_idx = 1 if len(self.plan) > 1 else 0  # skip current cell
+        # Skip the current cell, unless we are off its centre (replanning
+        # mid-move): then go back to the centre first so we turn in place
+        # instead of cutting diagonally towards a wall.
+        if len(self.plan) > 1 and self._at_cell(cur_cell):
+            self.plan_idx = 1
+        else:
+            self.plan_idx = 0
         self._replan_needed = False
 
     def _gradient_descent_path(self, start: Tuple[int, int], dist: List[List[int]]) -> List[Tuple[int, int]]:
@@ -353,23 +389,43 @@ class CompetitionController:
 
         # Safety: is the target actually reachable from current cell per known map?
         if target not in self.kmap.neighbors_open(*cur) and target != cur:
-            # Wall discovered between here and target — stop, replan next tick
+            # Wall discovered between here and target — stop and replan
             self._replan_needed = True
             self.mouse.set_velocity(0.0, 0.0)
             return
 
-        tx = target[0] + 0.5
-        ty = target[1] + 0.5
-        dx = tx - self.mouse.state.x
-        dy = ty - self.mouse.state.y
-        desired = atan2(dy, dx)
-        err = _wrap(desired - self.mouse.state.theta)
-
+        s = self.mouse.state
+        tx, ty = target[0] + 0.5, target[1] + 0.5
         cruise = self.CRUISE_SPEED if self.phase == "speed" else self.EXPLORE_SPEED
-        if abs(err) > self.HEADING_TOL:
+
+        if target == cur:
+            # Short hop back to the centre of the cell we're in.
+            self._leg = None
+            desired = atan2(ty - s.y, tx - s.x)
+            err = _wrap(desired - s.theta)
+            v = 0.0 if abs(err) > self.HEADING_TOL else 0.5 * cruise * cos(err)
+            omega = max(-self.MAX_OMEGA, min(self.MAX_OMEGA, self.TURN_GAIN * err))
+            self.mouse.set_velocity(v, omega)
+            return
+
+        # Neighbour cell: drive along the grid line through the centres, so the
+        # heading stays square to the walls and the sensors read cleanly.
+        # Turn in place to the cardinal heading first, then drive straight,
+        # steering gently back onto the line if we're off to one side.
+        axis = atan2(ty - (cur[1] + 0.5), tx - (cur[0] + 0.5))
+        ux, uy = cos(axis), sin(axis)
+        self._leg = (target, ux, uy)
+        lateral = ux * (s.y - ty) - uy * (s.x - tx)   # + = right of the line
+        correction = max(-self.MAX_LATERAL_STEER,
+                         min(self.MAX_LATERAL_STEER, self.LATERAL_GAIN * lateral))
+        desired = axis - correction
+
+        if abs(_wrap(axis - s.theta)) > self.HEADING_TOL:
             v = 0.0
+            err = _wrap(axis - s.theta)
         else:
-            v = cruise * max(0.2, cos(err))
+            v = cruise
+            err = _wrap(desired - s.theta)
         omega = max(-self.MAX_OMEGA, min(self.MAX_OMEGA, self.TURN_GAIN * err))
         self.mouse.set_velocity(v, omega)
 
@@ -379,7 +435,15 @@ class CompetitionController:
     def _at_cell(self, cell: Tuple[int, int]) -> bool:
         cx = cell[0] + 0.5
         cy = cell[1] + 0.5
-        return hypot(cx - self.mouse.state.x, cy - self.mouse.state.y) < self.ARRIVAL_RADIUS
+        x, y = self.mouse.state.x, self.mouse.state.y
+        if hypot(cx - x, cy - y) < self.ARRIVAL_RADIUS:
+            return True
+        # Driving a straight leg into this cell: count it as reached once we
+        # are at (or just past) the centre line, even if slightly off to the side.
+        if self._leg is not None and self._leg[0] == cell and self._current_cell() == cell:
+            _, ux, uy = self._leg
+            return (cx - x) * ux + (cy - y) * uy <= 0.0
+        return False
 
     # ---- Status (for UI) ----
 
@@ -402,7 +466,18 @@ def _wrap(a: float) -> float:
     return (a + pi) % (2 * pi) - pi
 
 
-def reading_dir(theta: float) -> Optional[str]:
+_DIR_ANGLE = {'E': 0.0, 'S': pi / 2, 'W': pi, 'N': -pi / 2}
+
+
+def _edge_distance(cell: Tuple[int, int], x: float, y: float, direction: str) -> float:
+    """Distance from (x, y) to the edge of `cell` on the given side."""
+    if direction == 'N': return y - cell[1]
+    if direction == 'S': return cell[1] + 1 - y
+    if direction == 'W': return x - cell[0]
+    return cell[0] + 1 - x
+
+
+def reading_dir(theta: float) -> str:
     """Snap a heading to cardinal direction {'N','E','S','W'}."""
     t = _wrap(theta)
     # N = -pi/2, E = 0, S = pi/2, W = pi

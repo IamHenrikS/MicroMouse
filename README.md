@@ -10,7 +10,7 @@ real competition mazes in the browser, live over a WebSocket.
   (from [micromouseonline/mazefiles](https://github.com/micromouseonline/mazefiles))
 
 Python packages are listed in [`requirements.txt`](requirements.txt):
-`fastapi`, `uvicorn[standard]` and `aiohttp`.
+`fastapi`, `uvicorn[standard]` and `aiohttp`, plus `pytest` for the tests.
 
 > **Important:** install `uvicorn[standard]`, not plain `uvicorn`. The
 > `[standard]` extra brings the `websockets` library. Without it the server
@@ -73,14 +73,38 @@ Stop the server with `Ctrl+C`.
 If `uvicorn` is not found, the virtual environment is not active; activate it
 again or run `python -m uvicorn main:app --reload`.
 
-## Quick model check
-
-`test_mouse.py` drives the mouse model without the server and prints its pose,
-the distance to the front wall and the encoder readings:
+## Running the tests
 
 ```bash
-python test_mouse.py
+pytest
 ```
+
+`tests/test_solve_mazes.py` runs the full competition (5 exploration runs and
+a speed run) without the server on every maze in `data/manifest.json`. It
+checks that the mouse reaches the goal on every run, never hits a wall, never
+maps a wall that isn't there, and finds the true shortest path on the speed
+run. It takes about 30 seconds. `tests/test_mouse.py` is a quick check of the
+mouse model on its own.
+
+## How the controller works
+
+1. The mouse starts knowing only the outer border of the maze.
+2. At each cell centre, while facing straight along the grid, it reads its
+   front, left and right distance sensors and records which sides have walls.
+3. Flood fill from the goal over the walls it knows gives a distance for every
+   cell, and the mouse steps to the neighbour with the lowest distance. It
+   re-floods at every cell, and straight away if a newly seen wall blocks the
+   next step.
+4. It moves cell to cell along the grid lines: turn in place, then drive
+   straight.
+5. After reaching the goal it returns to the start. After five exploration
+   runs it does one speed run using A* on the map it has learned.
+
+## Adding a maze
+
+Add an entry to `data/manifest.json` that maps a display name to a file name
+from the `classic` folder of micromouseonline/mazefiles. It is downloaded on
+the next server start, and the tests pick it up automatically.
 
 ## Project layout
 
@@ -92,5 +116,5 @@ mazes/parsers/ascii_parser.py parses ASCII maze files
 mazes/renderers/              HTML/canvas rendering
 mazes/robot/mouse.py          mouse model: motion, sensors, collisions
 mazes/robot/controller.py     exploration / solving controller
-test_mouse.py                 quick sanity check of the mouse model
+tests/                        pytest suite (pytest)
 ```

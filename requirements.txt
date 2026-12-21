@@ -7,3 +7,6 @@ fastapi>=0.110
 uvicorn[standard]>=0.29
 # Downloads maze files listed in data/manifest.json on startup.
 aiohttp>=3.9
+
+# Tests (run with: pytest)
+pytest>=8.0
