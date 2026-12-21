@@ -7,7 +7,9 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
+
+import compare
 
 from mazes.loaders.maze_loader import MazeLoader
 from mazes.parsers.ascii_parser import parse_maze_file
@@ -45,9 +47,38 @@ def root():
     return f"""
     <html><body style="font-family:Arial;max-width:600px;margin:50px auto">
     <h1>MicroMouse Mazes</h1>
+    <p><a href="/compare/"><b>Compare solving methods side by side</b></a></p>
     <ul>{links}</ul>
     </body></html>
     """
+
+@app.get("/compare/", response_class=HTMLResponse)
+def compare_page():
+    return compare.page_html("/compare/")
+
+
+@app.get("/compare/races/benchmark.json")
+def benchmark_results():
+    path = compare.RESULTS / "benchmark.json"
+    if not path.exists():
+        raise HTTPException(404, "Run `python compare.py` first")
+    return FileResponse(path)
+
+
+@lru_cache(maxsize=32)
+def _get_race(maze: str, sensor: str) -> dict:
+    return compare.run_race(compare.load_maze(maze, compare.competition()), maze, sensor)
+
+
+@app.get("/compare/races/{file}")
+def race(file: str):
+    """Runs all methods on one maze. Takes a few seconds, then it is cached."""
+    for maze in compare.SHOWN_GENERATED + list(compare.competition()):
+        for sensor in compare.SENSORS:
+            if file == compare.race_file(maze, sensor):
+                return _get_race(maze, sensor)
+    raise HTTPException(404, "Race not found")
+
 
 # Need to be looked over for improving the telemetry.
 @app.get("/maze/{maze_name}", response_class=HTMLResponse)

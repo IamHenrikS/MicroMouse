@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Micromouse solver race</title>
+<meta name="claude:search" content="Side-by-side replay of six micromouse maze solving methods: flood fill, modified flood fill, Dijkstra, A*, depth-first search and a wall follower. Each simulated mouse finds the walls with noisy IR or laser distance sensors. Pick a maze and sensor, play or scrub the race, and compare time to goal, wall identification rate and planning work in charts.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--soft:light-dark(#5f5f5f,#a3a3a3);--line:light-dark(#dedede,#3a3a3a);--red:light-dark(#cf2a20,#ff6a5e);
+--flood:light-dark(#257de0,#338ced);--modflood:light-dark(#f47230,#e76624);--dijkstra:light-dark(#00b894,#00a888);--astar:light-dark(#f2a600,#d28e05);--dfs:light-dark(#ee7fac,#e24d8b);--wall:light-dark(#008a17,#0aac23)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.in{max-width:1240px;margin:auto;padding:0 16px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 10px;font-weight:800;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;margin:0 0 6px;font-weight:800}
+p{margin:0 0 12px;max-width:68ch}
+.soft{color:var(--soft)}
+/* the race: a black competition floor, in both themes */
+#race{background:#0b0b0b;color:#f4f4f4;color-scheme:dark;padding:28px 0 24px}
+#race .soft{color:#b4b4b4}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin:16px 0}
+label{font-size:14px;display:grid;gap:4px}
+label.tick{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px}
+select,button{font:inherit;min-height:44px;padding:0 14px;border-radius:6px;border:1px solid #666;background:#1d1d1d;color:#f4f4f4}
+button{background:#cf2a20;border-color:#cf2a20;color:#fff;font-weight:600;min-width:92px;cursor:pointer}
+input[type=checkbox]{width:20px;height:20px;accent-color:#ff6a5e}
+:focus-visible{outline:3px solid #ff9a90;outline-offset:2px}
+#scrub{flex:1 1 220px;min-height:44px;accent-color:#ff6a5e}
+#clock{font-weight:800;font-size:22px;font-variant-numeric:tabular-nums;min-width:4.6em;line-height:44px;text-align:right}
+#lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 20px}
+.lane h3{margin:0;font-size:17px;line-height:1.2;display:flex;gap:8px;align-items:center}
+.lane canvas{width:100%;aspect-ratio:1;display:block;margin-top:8px}
+.lane p{margin:2px 0 0;font-size:15px;font-variant-numeric:tabular-nums}
+.key{width:12px;height:12px;border-radius:3px;flex:none;display:inline-block}
+section{padding:36px 0 0}section:last-of-type{padding-bottom:48px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 48px}
+.row{display:grid;grid-template-columns:11em minmax(0,1fr);gap:10px;align-items:center;padding:5px 0;font-size:15px}
+.row span:first-child{display:flex;gap:8px;align-items:center;line-height:1.2}
+.track{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+.track i{height:16px;border-radius:0 4px 4px 0;flex:none}.track span{white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;margin:4px 0 8px}
+.legend span{display:flex;gap:6px;align-items:center}
+svg{width:100%;display:block;overflow:visible}svg text{fill:var(--soft);font-size:13px}
+#growth{height:300px;touch-action:pan-y}
+#rate{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 28px}
+#rate svg{height:110px}#rate b{font-size:15px;display:flex;gap:8px;align-items:center}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:8px 10px;border-radius:6px;font-size:14px;line-height:1.4;display:none;z-index:9;white-space:pre}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left;padding-left:0}th{font-weight:600;color:var(--soft);vertical-align:bottom;white-space:normal;min-width:5.5em}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}#lanes,#rate{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 14px}.row{grid-template-columns:8.5em minmax(0,1fr)}.lane h3{font-size:15px}table{font-size:14px}}
+</style>
+</head>
+<body>
+<div id="race"><div class="in">
+  <h1>Micromouse solver race</h1>
+  <p class="soft">Six mice start with an empty map and find walls only with their own distance sensors. White walls are identified, grey walls exist but the mouse has not found them yet.</p>
+  <div class="bar">
+    <label>Maze <select id="maze"></select></label>
+    <label>Wall sensor <select id="sensor"></select></label>
+    <label>Replay speed <select id="speed"><option value="1">Real time</option><option value="5">5 times</option><option value="10" selected>10 times</option><option value="25">25 times</option><option value="60">60 times</option></select></label>
+    <label class="tick"><input type="checkbox" id="full"> Include return and speed run</label>
+  </div>
+  <div class="bar">
+    <button id="play">Play</button>
+    <input type="range" id="scrub" min="0" max="1" step="0.1" value="0" aria-label="Race time">
+    <output id="clock">0.0 s</output>
+  </div>
+  <p id="msg" role="status">Loading the race…</p>
+  <div id="lanes"></div>
+</div></div>
+
+<div class="in" id="charts" hidden>
+<section class="two">
+  <div><h2>Who reaches the goal first</h2><p class="soft" id="same"></p><div id="finish"></div></div>
+  <div><h2>Planning work per decision</h2><p class="soft">Average cells processed each time the mouse picks its next cell. This is what your microcontroller has to keep up with.</p><div id="work"></div></div>
+</section>
+<section>
+  <h2>Walls identified over time</h2>
+  <p class="soft">Wall positions the mouse has classified as wall or open during the search. A line stops when that mouse reaches the goal or gives up. Hover or drag for values.</p>
+  <div class="legend" id="keys"></div><svg id="growth" role="img" aria-label="Walls identified over time for each method"></svg>
+</section>
+<section>
+  <h2>How often new walls are identified</h2>
+  <p class="soft">New identifications in each 10 second window. Gaps are time spent re-driving known cells.</p>
+  <div id="rate"></div>
+</section>
+<section class="two">
+  <div><h2>Driving and turning</h2><p class="soft">Seconds of the search spent on each.</p><div class="legend"><span><i class="key" style="background:var(--soft)"></i>Driving</span><span><i class="key" style="background:var(--red)"></i>Turning</span></div><div id="spent"></div></div>
+  <div><h2 id="benchhead">Across many mazes</h2><p class="soft" id="benchnote"></p><div id="bench"></div></div>
+</section>
+<section><h2>All numbers for this race</h2><div class="scroll"><table id="nums"></table></div></section>
+<section><h2 id="benchtitle">Benchmark summary</h2><p class="soft">Averages cover finished runs only, so compare them together with the number of mazes solved. Ties within one second all count as first.</p><div class="scroll"><table id="btable"></table></div></section>
+</div>
+<div id="tip"></div>
+
+<script>{
+const CONFIG = /*CONFIG*/null;
+const $ = id => document.getElementById(id);
+const FLOOR = {flood:'#338ced',modflood:'#e76624',dijkstra:'#00a888',astar:'#d28e05',dfs:'#e24d8b',wall:'#0aac23'};
+const STEP = {N:[0,-1],E:[1,0],S:[0,1],W:[-1,0]};
+const RANGE = {ir:1.2,tof:3};
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
+const swatch = k => `<i class="key" style="background:var(--${k})"></i>`;
+const sec = v => v == null ? '–' : v.toFixed(1)+' s';
+let race = null, bench = null, lanes = [], t = 0, end = 1, playing = false, last = 0, ask = 0;
+
+/* ---------- loading ---------- */
+const group = (name, list) => `<optgroup label="${name}">${list.map(m => `<option>${esc(m)}</option>`).join('')}</optgroup>`;
+$('maze').innerHTML = group('Generated, many junctions', CONFIG.generated) + group('Real competitions', CONFIG.competition);
+$('sensor').innerHTML = CONFIG.sensors.map(s => `<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
+
+async function get(file) {
+  const r = await fetch(CONFIG.api + 'races/' + file);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function load() {
+  const mine = ++ask;
+  $('msg').hidden = false; $('msg').textContent = 'Running all six mice through the maze…';
+  try {
+    const data = await get($('maze').value.toLowerCase().replaceAll(' ', '-') + '-' + $('sensor').value + '.json');
+    if (mine !== ask) return;
+    race = data;
+  } catch (e) {
+    if (mine === ask) $('msg').textContent = 'Could not load this race ('+e.message+'). Pick another maze or reload.';
+    return;
+  }
+  $('msg').hidden = true; $('charts').hidden = false;
+  lanes = race.solvers.map(s => ({s, known: new Map(), next: 0, key: 0, at: 0}));
+  $('lanes').innerHTML = race.solvers.map(s => `<div class="lane"><h3><i class="key" style="background:${FLOOR[s.key]}"></i>${esc(s.label)}</h3><canvas role="img" aria-label="Maze replay for ${esc(s.label)}"></canvas><p></p></div>`).join('');
+  [...$('lanes').children].forEach((el, i) => { lanes[i].cv = el.querySelector('canvas'); lanes[i].out = el.querySelector('p'); });
+  setEnd(); t = 0; charts(); drawBench();
+  setPlaying(!matchMedia('(prefers-reduced-motion:reduce)').matches);
+  if (!playing) { t = end; paint(); }
+}
+function setEnd() {
+  end = Math.max(...race.solvers.map(s => $('full').checked ? s.end : s.search_end));
+  $('scrub').max = end; t = Math.min(t, end);
+}
+
+/* ---------- replay ---------- */
+function setPlaying(on) {
+  playing = on; $('play').textContent = on ? 'Pause' : 'Play';
+  if (on) { if (t >= end) t = 0; last = performance.now(); requestAnimationFrame(tick); }
+}
+function tick(now) {
+  if (!playing) return;
+  t = Math.min(end, t + (now - last) / 1000 * $('speed').value); last = now;
+  paint();
+  if (t >= end) setPlaying(false); else requestAnimationFrame(tick);
+}
+function paint() {
+  if (!race) return;
+  $('scrub').value = t; $('clock').textContent = t.toFixed(1)+' s';
+  lanes.forEach(drawLane); playhead();
+}
+const edge = (x, y, d) => d === 'S' ? [x, y+1, 'N'] : d === 'E' ? [x+1, y, 'W'] : [x, y, d];
+function blocked(x, y, d) {
+  const [ex, ey, ed] = edge(x, y, d);
+  if (ex >= race.width || ey >= race.height) return true;
+  return !!(ed === 'N' ? race.north : race.west)[ey][ex];
+}
+function drawLane(L) {
+  const s = L.s, now = Math.min(t, $('full').checked ? s.end : s.search_end);
+  if (now < L.at) { L.known.clear(); L.next = L.key = 0; }
+  L.at = now;
+  while (L.next < s.walls.length && s.walls[L.next][0] <= now) {
+    const [, x, y, d, st] = s.walls[L.next++]; L.known.set(edge(x, y, d).join(), st);
+  }
+  const K = s.keyframes;
+  while (L.key < K.length-1 && K[L.key+1][0] <= now) L.key++;
+
+  const px = L.cv.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
+  if (L.cv.width !== Math.round(px*dpr)) L.cv.width = L.cv.height = Math.round(px*dpr);
+  const c = L.cv.getContext('2d'), u = (px-4)/race.width;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, px, px); c.translate(2, 2);
+  c.fillStyle = '#7d1a14';
+  race.goals.forEach(([x, y]) => c.fillRect(x*u, y*u, u+.5, u+.5));
+
+  const strokes = [new Path2D(), new Path2D()];
+  for (let y = 0; y <= race.height; y++) for (let x = 0; x <= race.width; x++) for (const d of 'NW') {
+    if ((d === 'N' && x === race.width) || (d === 'W' && y === race.height)) continue;
+    const rim = d === 'N' ? y % race.height === 0 : x % race.width === 0;
+    const st = rim ? 2 : L.known.get(x+','+y+','+d) || 0;
+    if (st === 1 || (st === 0 && !blocked(x, y, d))) continue;
+    const p = strokes[st === 2 ? 1 : 0];
+    p.moveTo(x*u, y*u); d === 'N' ? p.lineTo((x+1)*u, y*u) : p.lineTo(x*u, (y+1)*u);
+  }
+  c.lineCap = 'round';
+  c.strokeStyle = '#4a4a4a'; c.lineWidth = 1; c.stroke(strokes[0]);
+  c.strokeStyle = '#fff'; c.lineWidth = Math.max(1.5, u*.12); c.stroke(strokes[1]);
+
+  const phase = now >= (s.times.return ?? 1e9) ? 'speed' : now >= (s.times.search ?? 1e9) ? 'return' : 'search';
+  const from = phase === 'speed' ? s.times.return : phase === 'return' ? s.times.search : 0;
+  const a = K[L.key], b = K[Math.min(L.key+1, K.length-1)];
+  const f = b[0] > a[0] ? (now-a[0])/(b[0]-a[0]) : 0;
+  const x = a[1]+(b[1]-a[1])*f, y = a[2]+(b[2]-a[2])*f;
+  const turn = Math.atan2(Math.sin(b[3]-a[3]), Math.cos(b[3]-a[3])), th = a[3]+turn*f;
+  c.beginPath(); let pen = false;
+  for (let i = 0; i <= L.key; i++) if (K[i][0] >= from) { c[pen ? 'lineTo' : 'moveTo'](K[i][1]*u, K[i][2]*u); pen = true; }
+  c.lineTo(x*u, y*u);
+  c.strokeStyle = FLOOR[s.key]; c.lineWidth = Math.max(2, u*.22); c.lineJoin = 'round'; c.stroke();
+
+  /* sensor beams: shown only where the robot uses its readings */
+  const q = Math.round(th/(Math.PI/2)), cx = Math.floor(x), cy = Math.floor(y);
+  if (Math.abs(th-q*Math.PI/2) < .1 && Math.hypot(x-cx-.5, y-cy-.5) < .2) {
+    c.strokeStyle = '#ff6a5e'; c.lineWidth = 1.5; c.beginPath();
+    for (const k of [-1, 0, 1]) {
+      const d = 'ESWN'[((q+k)%4+4)%4], [dx, dy] = STEP[d];
+      let gx = cx, gy = cy, len = dx ? (dx > 0 ? cx+1-x : x-cx) : (dy > 0 ? cy+1-y : y-cy);
+      while (len < RANGE[race.sensor] && !blocked(gx, gy, d)) { gx += dx; gy += dy; len++; }
+      len = Math.min(len, RANGE[race.sensor]);
+      c.moveTo(x*u, y*u); c.lineTo((x+dx*len)*u, (y+dy*len)*u);
+    }
+    c.stroke();
+  }
+  c.save(); c.translate(x*u, y*u); c.rotate(th); c.fillStyle = '#fff'; c.beginPath();
+  c.moveTo(u*.42, 0); c.lineTo(-u*.3, u*.3); c.lineTo(-u*.3, -u*.3); c.closePath(); c.fill(); c.restore();
+
+  const T = s.times;
+  L.out.textContent = !s.reached && now >= s.search_end ? 'Gave up after '+sec(s.search_end)+', going in circles'
+    : phase === 'search' && !(now >= T.search) ? 'Searching'
+    : !$('full').checked || now === T.search ? 'Goal in '+sec(T.search)
+    : phase === 'return' ? 'Goal in '+sec(T.search)+', returning'
+    : now >= T.speed ? 'Speed run '+sec(s.speed_s) : 'On the speed run';
+}
+
+/* ---------- charts ---------- */
+function bars(id, items, text) {
+  const top = Math.max(...items.map(i => i.v || 0));
+  $(id).innerHTML = items.map(i => `<div class="row"><span>${swatch(i.key)}${esc(i.label)}</span><span class="track">${i.v ? `<i style="width:calc((100% - 9em)*${i.v/top});background:var(--${i.key})"></i>` : ''}<span>${esc(text(i))}</span></span></div>`).join('');
+}
+function hover(el, html) {
+  el.onpointermove = e => {
+    const s = html(e); const tip = $('tip');
+    if (!s) { tip.style.display = 'none'; return; }
+    tip.textContent = s; tip.style.display = 'block';
+    tip.style.left = Math.max(4, Math.min(e.clientX+14, innerWidth-tip.offsetWidth-8))+'px';
+    tip.style.top = Math.max(4, Math.min(e.clientY+14, innerHeight-tip.offsetHeight-8))+'px';
+  };
+  el.onpointerleave = () => { $('tip').style.display = 'none'; };
+}
+const found = s => {                       // first identification of each edge
+  const seen = new Set(), out = [];
+  for (const [w, x, y, d] of s.walls) {
+    if (w > s.search_end) break;
+    const k = edge(x, y, d).join(); if (!seen.has(k)) { seen.add(k); out.push(w); }
+  }
+  return out;
+};
+const nice = (max, n) => { const p = 10**Math.floor(Math.log10(max/n)); return p*[1,2,5,10].find(m => max/(p*m) <= n); };
+let head = () => {};
+function playhead() { head(); }
+
+function charts() {
+  const S = race.solvers;
+  bars('finish', S.map(s => ({key: s.key, label: s.label, v: s.goal_s})), i => i.v ? sec(i.v) : 'Did not finish');
+  const routes = {};
+  S.forEach(s => (routes[s.decisions.map(d => d[1]+','+d[2]).join()] ??= []).push(s.label));
+  const same = Object.values(routes).filter(g => g.length > 1);
+  $('same').textContent = same.length ? same.map(g => g.slice(0, -1).join(', ')+' and '+g.at(-1)+' drove exactly the same route here').join('. ')+', so their times match and their lines overlap below.' : 'Every method drove a different route on this maze.';
+  bars('work', S.map(s => ({key: s.key, label: s.label, v: s.work_mean, m: s.work_max})), i => `${i.v} (max ${i.m})`);
+  const most = Math.max(...S.map(s => s.spent.drive+s.spent.turn+s.spent.sense));
+  $('spent').innerHTML = S.map(s => `<div class="row"><span>${esc(s.label)}</span><span class="track" style="gap:2px"><i style="width:calc((100% - 7em)*${s.spent.drive/most});background:var(--soft);border-radius:0"></i><i style="width:calc((100% - 7em)*${s.spent.turn/most});background:var(--red)"></i><span style="margin-left:6px">${Math.round(s.spent.drive)} + ${Math.round(s.spent.turn)} s</span></span></div>`).join('');
+  $('keys').innerHTML = S.map(s => `<span>${swatch(s.key)}${esc(s.label)}</span>`).join('');
+  drawGrowth(); drawRate();
+  $('nums').innerHTML = '<thead><tr><th>Method</th><th>Goal</th><th>Return</th><th>Speed run</th><th>Route vs best possible</th><th>Cells visited</th><th>Walls identified</th><th>Wrong walls</th><th>Usable sensor samples</th><th>Samples per wall</th><th>Collisions</th></tr></thead><tbody>'
+    + S.map(s => `<tr><td>${esc(s.label)}</td><td>${s.goal_s ? sec(s.goal_s) : 'Did not finish'}</td><td>${sec(s.return_s)}</td><td>${sec(s.speed_s)}</td><td>${s.route_quality ? Math.round(s.route_quality*100)+'%' : '–'}</td><td>${s.cells_seen}</td><td>${s.edges}</td><td>${s.wrong_edges}</td><td>${s.samples.used}</td><td>${(s.samples.used/s.edges).toFixed(1)}</td><td>${s.collisions}</td></tr>`).join('')+'</tbody>';
+}
+function drawGrowth() {
+  const S = race.solvers.map(s => ({s, f: found(s)}));
+  const w = $('growth').clientWidth, h = 300, l = 36, r = 8, b = 26, top = 8;
+  const tx = Math.max(...S.map(o => o.s.search_end)), ty = Math.max(...S.map(o => o.f.length));
+  const X = v => l+v/tx*(w-l-r), Y = v => h-b-v/ty*(h-b-top);
+  let g = '';
+  for (let v = 0, d = nice(ty, 5); v <= ty; v += d) g += `<line x1="${l}" x2="${w-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  for (let v = 0, d = nice(tx, w < 500 ? 4 : 8); v <= tx; v += d) g += `<text x="${X(v)}" y="${h-6}" text-anchor="${v ? 'middle' : 'start'}">${v} s</text>`;
+  g += [...S].reverse().map(({s, f}) => {
+    let p = `M${X(0)},${Y(0)}`;
+    f.forEach((v, i) => { p += `H${X(v).toFixed(1)}V${Y(i+1).toFixed(1)}`; });
+    return `<path d="${p}H${X(s.search_end)}" fill="none" stroke="var(--${s.key})" stroke-width="2"/>`;
+  }).join('') + S.map(({s, f}) => `<circle cx="${X(s.search_end)}" cy="${Y(f.length)}" r="4.5" fill="var(--${s.key})" stroke="var(--bg)" stroke-width="2"/>`).join('');
+  $('growth').innerHTML = g+`<line id="ph" y1="${top}" y2="${h-b}" stroke="var(--red)" stroke-width="1.5"/>`;
+  head = () => { const x = X(Math.min(t, tx)); $('ph').setAttribute('x1', x); $('ph').setAttribute('x2', x); };
+  head();
+  hover($('growth'), e => {
+    const v = (e.clientX-$('growth').getBoundingClientRect().left-l)/(w-l-r)*tx;
+    if (v < 0 || v > tx) return '';
+    return Math.round(v)+' s\n'+S.map(o => `${o.s.label}: ${o.f.filter(q => q <= v).length}${v > o.s.search_end ? ' (stopped)' : ''}`).join('\n');
+  });
+}
+function drawRate() {
+  const BIN = 10, S = race.solvers.map(s => {
+    const n = Array(Math.ceil(s.search_end/BIN)).fill(0); found(s).forEach(v => n[Math.min(n.length-1, Math.floor(v/BIN))]++); return {s, n};
+  });
+  const cols = Math.max(...S.map(o => o.n.length)), ty = Math.max(...S.flatMap(o => o.n));
+  $('rate').innerHTML = S.map(o => `<div><b>${swatch(o.s.key)}${esc(o.s.label)}</b><svg role="img" aria-label="New walls per 10 seconds, ${esc(o.s.label)}"></svg></div>`).join('');
+  [...$('rate').querySelectorAll('svg')].forEach((el, i) => {
+    const w = el.clientWidth, h = 110, l = 24, b = 20, cw = (w-l)/cols, {s, n} = S[i];
+    const Y = v => h-b-v/ty*(h-b-10), gap = cw > 5 ? 2 : .5;
+    el.innerHTML = [0, ty].map(v => `<line x1="${l}" x2="${w}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-5}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('')
+      + n.map((v, k) => v ? `<rect x="${l+k*cw}" y="${Y(v)}" width="${cw-gap}" height="${Y(0)-Y(v)}" rx="${Math.min(2, cw/4)}" fill="var(--${s.key})"/>` : '').join('')
+      + `<text x="${l}" y="${h-4}">0 s</text><text x="${w}" y="${h-4}" text-anchor="end">${cols*BIN} s</text>`;
+    hover(el, e => {
+      const k = Math.floor((e.clientX-el.getBoundingClientRect().left-l)/cw);
+      return k < 0 || k >= cols ? '' : `${k*BIN} to ${(k+1)*BIN} s: `+(k < n.length ? n[k]+' new walls' : 'search over');
+    });
+  });
+}
+function drawBench() {
+  if (!bench || !race) return;
+  const rows = bench.filter(b => b.sensor === race.sensor), gen = rows.filter(b => b.group === 'generated');
+  const name = CONFIG.sensors.find(s => s.key === race.sensor).label;
+  $('benchhead').textContent = `Across ${gen[0]?.mazes ?? 0} generated mazes`;
+  $('benchnote').textContent = `Mean time to goal with the ${name} sensor, over the mazes each method solved.`;
+  bars('bench', gen.map(b => ({key: b.key, label: b.label, v: b.goal_mean, b})), i => `${sec(i.v)}, solved ${i.b.reached}`);
+  $('benchtitle').textContent = 'Benchmark summary, '+name;
+  $('btable').innerHTML = '<thead><tr><th>Method</th><th>Mazes</th><th>Solved</th><th>First to goal</th><th>Mean time to goal</th><th>Mean return</th><th>Mean speed run</th><th>Route vs best possible</th><th>Cells processed per decision</th><th>Wrong walls</th></tr></thead><tbody>'
+    + rows.map(b => `<tr><td>${esc(b.label)}</td><td>${b.mazes} ${esc(b.group)}</td><td>${b.reached}</td><td>${b.first}</td><td>${sec(b.goal_mean)}</td><td>${sec(b.return_mean)}</td><td>${sec(b.speed_mean)}</td><td>${b.quality_mean ? Math.round(b.quality_mean*100)+'%' : '–'}</td><td>${b.work_mean}</td><td>${b.wrong}</td></tr>`).join('')+'</tbody>';
+}
+
+/* ---------- wiring ---------- */
+$('maze').onchange = $('sensor').onchange = load;
+$('play').onclick = () => race && setPlaying(!playing);
+$('scrub').oninput = e => { setPlaying(false); t = +e.target.value; paint(); };
+$('full').onchange = () => { if (race) { setEnd(); paint(); } };
+let width = innerWidth;
+addEventListener('resize', () => { if (race && innerWidth !== width) { width = innerWidth; drawGrowth(); drawRate(); paint(); } });
+load();
+get('benchmark.json').then(b => { bench = b; drawBench(); }, () => { $('benchnote').textContent = 'No benchmark results yet. Run: python compare.py'; });
+}</script>
+</body>
+</html>

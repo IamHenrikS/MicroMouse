@@ -10,7 +10,7 @@ real competition mazes in the browser, live over a WebSocket.
   (from [micromouseonline/mazefiles](https://github.com/micromouseonline/mazefiles))
 
 Python packages are listed in [`requirements.txt`](requirements.txt):
-`fastapi`, `uvicorn[standard]` and `aiohttp`, plus `pytest` for the tests.
+`fastapi`, `uvicorn[standard]` and `aiohttp`, plus `pytest` and `httpx2` for the tests.
 
 > **Important:** install `uvicorn[standard]`, not plain `uvicorn`. The
 > `[standard]` extra brings the `websockets` library. Without it the server
@@ -73,6 +73,46 @@ Stop the server with `Ctrl+C`.
 If `uvicorn` is not found, the virtual environment is not active; activate it
 again or run `python -m uvicorn main:app --reload`.
 
+## Comparing solving methods
+
+Open <http://127.0.0.1:8000/compare/>. Six mice run the same maze side by side:
+flood fill, modified flood fill, Dijkstra (weighted by time), A*, depth-first
+search and a left-wall follower. The first load of a maze takes several seconds
+because all six runs are simulated, then you can play, pause and scrub.
+
+None of them sees the maze. Each has three distance beams (front, left, right)
+with limited range, noise and missed readings:
+
+| Sensor | Range | Rate | What it sees |
+|---|---|---|---|
+| IR reflectance | 1.2 cells | 60 Hz | the walls of the current cell |
+| Laser time-of-flight | 3 cells | 30 Hz | also a few cells down open corridors |
+
+A wall is accepted after three more samples for it than against it. The noise
+figures in `mazes/race/sensors.py` are plausible assumptions, not measurements;
+replace them with values from your own sensors.
+
+Each mouse searches for the goal, drives back while still mapping, then does a
+speed run using only edges it has identified as open.
+
+To run every method over the competition mazes plus 40 generated ones:
+
+```bash
+python compare.py
+```
+
+This takes one to several minutes, prints a table, and rewrites
+`results/benchmark.csv` (one row per run) and `results/benchmark.json` (shown on
+the page). `python compare.py --site site` saves the page as static files.
+
+Not modelled: wheel slip and position drift (the mouse knows its true position),
+acceleration limits, curved turns and diagonal driving. Compare the methods with
+each other, but don't read the times as predictions for real hardware.
+
+To add a method, subclass `Planner` in `mazes/race/planners.py`, implement
+`next_cell()` and add it to `PLANNERS`. Give it a colour in
+`mazes/web/compare.html` (`--key` and `FLOOR`).
+
 ## Running the tests
 
 ```bash
@@ -83,7 +123,7 @@ pytest
 a speed run) without the server on every maze in `data/manifest.json`. It
 checks that the mouse reaches the goal on every run, never hits a wall, never
 maps a wall that isn't there, and finds the true shortest path on the speed
-run. It takes about 30 seconds. `tests/test_mouse.py` is a quick check of the
+run. It takes about 30 seconds. `tests/test_race.py` checks the solver comparison. `tests/test_mouse.py` is a quick check of the
 mouse model on its own.
 
 ## How the controller works
@@ -116,5 +156,14 @@ mazes/parsers/ascii_parser.py parses ASCII maze files
 mazes/renderers/              HTML/canvas rendering
 mazes/robot/mouse.py          mouse model: motion, sensors, collisions
 mazes/robot/controller.py     exploration / solving controller
+mazes/race/sensors.py         IR and laser sensor models (range, rate, noise)
+mazes/race/belief_map.py      wall votes: unknown / open / wall
+mazes/race/planners.py        the six solving methods
+mazes/race/explorer.py        drives the mouse with any planner, logs the run
+mazes/race/generator.py       seeded random mazes
+mazes/race/race.py            runs and scores methods on one maze
+mazes/web/compare.html        replay page and charts
+compare.py                    benchmark and static export
+results/                      latest benchmark
 tests/                        pytest suite (pytest)
 ```
