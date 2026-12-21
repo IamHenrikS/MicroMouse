@@ -132,34 +132,7 @@ class MicroMouse:
     def set_velocity(self, v: float, omega: float) -> None:
         self.state.v = v
         self.state.omega = omega
-    """
-    OLD CODE
-    def step(self, dt: float) -> None:
-        #Advance pose using kinematic bicycle (diff-drive) model.
-        self._prev_state = MouseState(
-            x=self.state.x, y=self.state.y, theta=self.state.theta,
-            v=self.state.v, omega=self.state.omega,
-        )
-        # Integrate pose
-        self.state.x += self.state.v * cos(self.state.theta) * dt
-        self.state.y += self.state.v * sin(self.state.theta) * dt
-        self.state.theta += self.state.omega * dt
-        # Wrap theta to [-pi, pi]
-        self.state.theta = (self.state.theta + pi) % (2 * pi) - pi
-        self.path.append((self.state.x, self.state.y))
 
-        # Integrate wheel encoders (differential drive, L = wheelbase)
-        L = 0.5
-        v_l = self.state.v - self.state.omega * L / 2
-        v_r = self.state.v + self.state.omega * L / 2
-        self.sensors._enc_l += v_l * dt
-        self.sensors._enc_r += v_r * dt
-
-        # Mark cell visited
-        cell = self.maze.get_cell(int(self.state.x), int(self.state.y))
-        if cell:
-            cell.visited = True
-    """
     def step(self, dt: float) -> float:
         """Advance pose. Returns collision magnitude (0 if no collision)."""
         self._prev_state = MouseState(

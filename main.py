@@ -11,7 +11,6 @@ from fastapi.responses import HTMLResponse
 
 from mazes.loaders.maze_loader import MazeLoader
 from mazes.parsers.ascii_parser import parse_maze_file
-from mazes.renderers.canvas_renderer import render_maze_html
 from mazes.robot.mouse import MicroMouse
 from mazes.robot.controller import CompetitionController
 
