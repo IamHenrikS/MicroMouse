@@ -10,3 +10,5 @@ aiohttp>=3.9
 
 # Tests (run with: pytest)
 pytest>=8.0
+# Needed by the test client for the web routes.
+httpx2>=2.0

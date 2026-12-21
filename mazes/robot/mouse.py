@@ -44,6 +44,9 @@ class SensorReading:
     # Encoders (cumulative)
     enc_left: float = 0.0     # cells traveled
     enc_right: float = 0.0
+    # False when the sensor hasn't produced a new sample since the last tick
+    # (sensors slower than the control loop repeat their last value).
+    fresh: bool = True
 
 
 class SensorSuite:
@@ -119,12 +122,13 @@ class MicroMouse:
     Simulator calls step(dt) to advance pose.
     Controller calls sense() to get sensor readings.
     """
-    def __init__(self, maze: MazeStructure, start: Optional[Tuple[int, int]] = None):
+    def __init__(self, maze: MazeStructure, start: Optional[Tuple[int, int]] = None,
+                 sensors: Optional[SensorSuite] = None):
         self.maze = maze
         sx, sy = start or maze.start_pos or (0, maze.height - 1)
         self.state = MouseState(x=sx + 0.5, y=sy + 0.5)
         self._prev_state = MouseState(x=self.state.x, y=self.state.y, theta=self.state.theta)
-        self.sensors = SensorSuite(maze)
+        self.sensors = sensors or SensorSuite(maze)
         self.path: List[Tuple[float, float]] = [(self.state.x, self.state.y)]
         self.collision_count = 0
         self.last_collision: Optional[Tuple[float, float]] = None
