@@ -8,3 +8,4 @@ __pycache__/
 Figures/
 .venv/
 venv/
+.pytest_cache/
